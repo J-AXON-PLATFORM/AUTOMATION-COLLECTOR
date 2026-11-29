@@ -24,6 +24,7 @@ jaxon-discovery-executor = "jaxon_discovery_executor.__main__:main"
 dev = [
     "hatchling==1.32.4",
     "pip-audit==2.10.1",
+    "pyinstaller==6.22.3",
     "pytest==9.1.1",
     "ruff==0.16.10",
 ]
