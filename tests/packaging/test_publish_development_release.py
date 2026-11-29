@@ -18,6 +18,7 @@ class FakeGitHub:
         self.release: dict[str, Any] | None = None
         self.uploads = 0
         self.publications = 0
+        self.immutable_on_publish = True
 
     @staticmethod
     def response(status: int, value: Any) -> tuple[int, dict[str, str], bytes]:
@@ -28,8 +29,6 @@ class FakeGitHub:
     ) -> tuple[int, dict[str, str], bytes]:
         parsed = urllib.parse.urlparse(url)
         path = parsed.path
-        if method == "GET" and path.endswith("/immutable-releases"):
-            return self.response(200, {"enabled": True, "enforced_by_owner": False})
         if method == "GET" and "/releases/tags/" in path:
             if self.release is None:
                 return self.response(404, {"message": "Not Found"})
@@ -64,7 +63,7 @@ class FakeGitHub:
         if method == "PATCH" and path.endswith("/releases/7"):
             assert self.release is not None
             self.release["draft"] = False
-            self.release["immutable"] = True
+            self.release["immutable"] = self.immutable_on_publish
             self.publications += 1
             return self.response(200, self.release)
         if method == "GET" and f"/git/ref/tags/{TAG}" in path:
@@ -132,12 +131,17 @@ def test_publisher_fails_closed_without_replacing_remote_asset(
     assert release["assets"][0]["digest"] == f"sha256:{'0' * 64}"
 
 
-def test_publisher_requires_repository_immutability() -> None:
-    def disabled(
-        method: str, url: str, body: bytes | None, headers: dict[str, str]
-    ) -> tuple[int, dict[str, str], bytes]:
-        return 200, {}, b'{"enabled":false,"enforced_by_owner":false}'
+def test_publisher_rejects_a_published_release_without_immutability(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assets = make_assets(tmp_path)
+    monkeypatch.setattr(
+        "scripts.publish_development_release.verify_release",
+        lambda directory, commit, repository: None,
+    )
+    github = FakeGitHub()
+    github.immutable_on_publish = False
+    publisher = GitHubReleasePublisher("J-AXON-PLATFORM/AUTOMATION-COLLECTOR", "token", github)
 
-    publisher = GitHubReleasePublisher("J-AXON-PLATFORM/AUTOMATION-COLLECTOR", "token", disabled)
-    with pytest.raises(PublicationError):
-        publisher.require_immutability_enabled()
+    with pytest.raises(PublicationError, match="not immutable"):
+        publisher.publish(assets, COMMIT_SHA)
