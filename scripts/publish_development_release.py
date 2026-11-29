@@ -224,15 +224,9 @@ class GitHubReleasePublisher:
             raise PublicationError("Release tag does not resolve to a commit")
         return target["sha"]
 
-    def require_immutability_enabled(self) -> None:
-        _, state = self.call("GET", f"{self.api}/immutable-releases")
-        if not isinstance(state, dict) or state.get("enabled") is not True:
-            raise PublicationError("Repository release immutability is not enabled")
-
     def publish(self, assets_dir: Path, commit_sha: str) -> str:
         verify_release(assets_dir, commit_sha, self.repository)
         tag = f"automation-collector-dev-{commit_sha}"
-        self.require_immutability_enabled()
         release = self.get_release(tag)
         if release is None:
             release = self.create_draft(tag, commit_sha)
