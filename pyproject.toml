@@ -28,6 +28,9 @@ dev = [
     "pytest==9.1.1",
     "ruff==0.16.10",
 ]
+sbom = [
+    "cyclonedx-bom==9.0.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/jaxon_agent", "src/jaxon_discovery_executor"]

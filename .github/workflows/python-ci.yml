@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: python-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: python-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -101,3 +101,117 @@ jobs:
         run: |
           uv run jaxon-agent
           uv run jaxon-discovery-executor
+
+      - name: Prepare Development release assets
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: |
+          uv sync --locked --group sbom
+          uv run --group sbom pip-audit
+          source_date_epoch="$(git show --no-show-signature -s --format=%ct "${GITHUB_SHA}")"
+          uv run --group sbom python scripts/release_bundles.py prepare \
+            --commit-sha "${GITHUB_SHA}" \
+            --source-date-epoch "${source_date_epoch}"
+          uv run --group sbom python scripts/release_bundles.py verify \
+            --commit-sha "${GITHUB_SHA}"
+
+      - name: Preserve verified Development release bytes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: development-release-${{ github.sha }}
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish-development:
+    name: Publish Development
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    needs: python-verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Check out the verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version-file: .python-version
+
+      - name: Restore verified Development release bytes
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: development-release-${{ github.sha }}
+          path: release
+
+      - name: Verify restored release assets
+        run: python scripts/release_bundles.py verify --commit-sha "${GITHUB_SHA}"
+
+      - name: Install verified GitHub CLI
+        env:
+          GH_CLI_VERSION: "2.106.0"
+          GH_CLI_SHA256: "a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+        run: |
+          archive="gh_${GH_CLI_VERSION}_linux_amd64.tar.gz"
+          archive_path="${RUNNER_TEMP}/${archive}"
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+            "https://github.com/cli/cli/releases/download/v${GH_CLI_VERSION}/${archive}" \
+            --output "${archive_path}"
+          printf '%s  %s\n' "${GH_CLI_SHA256}" "${archive_path}" \
+            | sha256sum --check --strict
+          tar --extract --gzip --file "${archive_path}" --directory "${RUNNER_TEMP}"
+          printf '%s\n' "${RUNNER_TEMP}/gh_${GH_CLI_VERSION}_linux_amd64/bin" >> "${GITHUB_PATH}"
+
+      - name: Attest the eight release assets
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.1.0
+        with:
+          subject-path: release/*
+
+      - name: Publish immutable Development prerelease
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/publish_development_release.py \
+            --assets-dir release \
+            --commit-sha "${GITHUB_SHA}"
+
+      - name: Verify remote bytes, attestations, and immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="automation-collector-dev-${GITHUB_SHA}"
+          remote_dir="${RUNNER_TEMP}/remote-release"
+          mkdir --parents "${remote_dir}"
+          gh release download "${tag}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dir "${remote_dir}" \
+            --pattern '*'
+          python scripts/release_bundles.py verify \
+            --output "${remote_dir}" \
+            --commit-sha "${GITHUB_SHA}"
+          (
+            cd "${remote_dir}"
+            sha256sum --check --strict SHA256SUMS
+          )
+          while IFS= read -r -d '' local_asset; do
+            name="$(basename "${local_asset}")"
+            cmp --silent "${local_asset}" "${remote_dir}/${name}"
+            gh attestation verify "${remote_dir}/${name}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/python-ci.yml" \
+              --source-digest "${GITHUB_SHA}"
+            gh release verify-asset "${tag}" "${remote_dir}/${name}" \
+              --repo "${GITHUB_REPOSITORY}"
+          done < <(find release -maxdepth 1 -type f -print0 | sort -z)
+          gh release verify "${tag}" --repo "${GITHUB_REPOSITORY}"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/immutable-releases" --jq .enabled)" = "true"
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq .immutable)" = "true"
