@@ -126,7 +126,33 @@ uv build
 uv run pip-audit
 uv run python scripts/sync_agent_contracts.py verify
 uv run python scripts/sync_discovery_contracts.py verify
+uv run python scripts/package_bundles.py build
+uv run python scripts/package_bundles.py verify
+uv run python scripts/package_bundles.py smoke
 ```
+
+## Bundles Linux x86_64
+
+`PyInstaller 6.22.3`, fijado en `uv.lock`, genera dos bundles `onedir` distintos
+con Python `3.14.8`:
+
+- `dist/jaxon-agent/`, con el entrypoint Agent y solo Agent 1.0;
+- `dist/jaxon-discovery-executor/`, con el entrypoint Discovery Executor y solo
+  Discovery Job/Result 1.0.
+
+Cada contrato se incorpora en el paquete correspondiente y se resuelve mediante
+`importlib.resources`. Los manifests externos
+`dist/jaxon-agent.manifest.json` y
+`dist/jaxon-discovery-executor.manifest.json` cierran el conjunto de archivos,
+modos, tamaños, enlaces simbólicos seguros y SHA-256. El verificador falla ante
+metadatos abiertos, rutas inseguras, archivos añadidos, ausentes o alterados y
+symlinks que escapen del bundle.
+
+El smoke copia ambas salidas a un directorio temporal fuera del repositorio,
+elimina `PYTHONPATH`, `PYTHONHOME` y `VIRTUAL_ENV`, carga y valida los recursos
+empaquetados y ejecuta cada identidad por separado. `build/` y `dist/` son
+salidas efímeras ignoradas por Git; la CI no las publica, instala ni despliega.
+Este corte cubre exclusivamente Linux x86_64 y no constituye una release.
 
 ## Contratos Agent
 
@@ -152,6 +178,6 @@ uv run python scripts/sync_discovery_contracts.py verify
 
 ## Limites actuales
 
-El Agent incorpora inicializacion local Ed25519, verificacion puntual de conexion SFTP y un snapshot tecnico puntual. Todavia no implementa polling, retries, spool, tareas reales, procesamiento Collector, discovery de red, revocacion, rotacion, servicios del sistema operativo ni packaging con PyInstaller.
+El Agent incorpora inicializacion local Ed25519, verificacion puntual de conexion SFTP, un snapshot tecnico puntual y bundle PyInstaller `onedir` Linux x86_64. Todavia no implementa polling, retries, spool, tareas reales, procesamiento Collector, discovery de red, revocacion, rotacion ni servicios del sistema operativo.
 
-El Discovery Executor incorpora identidad Ed25519 local, configuracion/verificacion SFTP, contratos Discovery Job/Result 1.0 y una ejecución `BASIC` puntual mediante `run-once`. Continua sin polling periódico, retries automáticos, daemon, ingestión backend, dispositivos, incorporación a Inventory o packaging PyInstaller.
+El Discovery Executor incorpora identidad Ed25519 local, configuracion/verificacion SFTP, contratos Discovery Job/Result 1.0, una ejecución `BASIC` puntual mediante `run-once` y bundle PyInstaller `onedir` Linux x86_64 separado. Continua sin polling periódico, retries automáticos, daemon, ingestión backend, dispositivos o incorporación a Inventory.
