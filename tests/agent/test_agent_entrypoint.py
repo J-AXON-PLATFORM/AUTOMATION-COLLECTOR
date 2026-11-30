@@ -22,6 +22,16 @@ def test_agent_main(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == "J-AXON Agent 0.1.0\n"
 
 
+def test_agent_main_enables_frozen_multiprocessing_before_parsing(monkeypatch, capsys) -> None:
+    calls = []
+    monkeypatch.setattr(agent_main.multiprocessing, "freeze_support", lambda: calls.append(True))
+
+    assert main([]) == 0
+
+    assert calls == [True]
+    assert capsys.readouterr().out == "J-AXON Agent 0.1.0\n"
+
+
 def test_agent_module_entrypoint() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "jaxon_agent"],
