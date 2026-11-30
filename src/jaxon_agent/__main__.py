@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import multiprocessing
 import sys
 from collections.abc import Sequence
 
@@ -20,6 +21,7 @@ from jaxon_agent.snapshot import SnapshotError, send_snapshot
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the requested Agent command."""
+    multiprocessing.freeze_support()
     arguments = list(sys.argv[1:] if argv is None else argv)
     if not arguments:
         print(f"{PROGRAM_NAME} {__version__}")
